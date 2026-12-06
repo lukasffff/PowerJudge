@@ -1,8 +1,9 @@
 ## Author
 
 **[Luke Frisbie]**
-**Github** - https://github.com/lukasffff
-**LinkedIn** - https://www.linkedin.com/in/lukefrisbie/
+
+- **Github:** https://github.com/lukasffff
+- **LinkedIn:** https://www.linkedin.com/in/lukefrisbie/
 
 # PowerJudge
 
