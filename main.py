@@ -71,6 +71,7 @@ while True:
     action = None       # user input this frame
     buttons = []        # buttons present this frame
 
+
     # ================= START MENU =================
     if screen == "menu":
 
@@ -196,7 +197,7 @@ while True:
     if action is None:
         action = find_clicked(click, buttons)
 
-    # ================= DO THE ACTION =================
+    # ================= ACTION =================
     if action == "squat" or action == "bench":
         lift_choice = action
         screen = "camera"
