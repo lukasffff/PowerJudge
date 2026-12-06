@@ -1,3 +1,4 @@
+import math
 import time
 import cv2
 import numpy as np
@@ -10,18 +11,30 @@ from audio import play_audio
 camera = Camera()
 detector = PoseDetector()
 
-screen = "menu"             # "menu" (start screen) or "camera"
+screen = "menu"             # "menu" or "camera"
 lift_choice = "squat"
 
 was_at_depth = False
 lockout_y = None
 
-# Calibration Settings
+# Calibration settings
 HOLD_TIME = 2
 hold_start_y = None
 hold_start_time = 0
 
-click = None                # where the mouse last clicked, as (x, y)
+# Tempo settings
+tempo_mode = "off"          # "off", "3-2-0", or "3-1-0"
+tempo_state = "top"         # "top", "decent", "pause", or "rising"
+tempo_start = 0             # time when the current phase began
+DESCENT_SECONDS = 3
+
+tempo_labels = {
+    "off": "Tempo Off",
+    "3-2-0": "Tempo 3-2-0",
+    "comp pause": "Comp Pause"
+    }
+
+click = None                # click posistion this frame
 
 
 # Start screen buttons: (name, label, x1, y1, x2, y2)
@@ -68,9 +81,8 @@ cv2.setMouseCallback("PowerJudge", mouse_click)
 
 while True:
 
-    action = None       # user input this frame
-    buttons = []        # buttons present this frame
-
+    action = None       # user action this frame
+    buttons = []        # button options this frame
 
     # ================= START MENU =================
     if screen == "menu":
@@ -129,6 +141,61 @@ while True:
                     lockout_y = current_y
                     play_audio(1320)
 
+                        # ---- Tempo ----
+            if tempo_mode == "3-2-0":
+                descent_seconds = 3     # decent timing 3 seconds 
+                pause_seconds = 2       # 2 second gold at bottom
+            elif tempo_mode == "comp pause":
+                descent_seconds = 0     # no timer on the way down
+                pause_seconds = 1       # 1 second hold at the bottom
+            else:
+                descent_seconds = 0
+                pause_seconds = 0
+
+            tempo_text = ""
+
+            if tempo_mode != "off" and at_lockout is not None and at_depth is not None:
+
+                seconds = time.time() - tempo_start
+
+                if tempo_state == "top":
+                    if tempo_mode == "3-2-0":
+                        tempo_text = "READY"
+                    if at_lockout is False:
+                        tempo_state = "lowering"
+                        tempo_start = time.time()
+
+                elif tempo_state == "lowering":
+                    if at_lockout is True:
+                        tempo_state = "top"
+                    elif at_depth is True and seconds >= descent_seconds:
+                        play_audio()
+                        tempo_state = "pause"
+                        tempo_start = time.time()
+                    elif tempo_mode == "3-2-0":
+                        if seconds < descent_seconds:
+                            tempo_text = "LOWER: " + str(math.ceil(descent_seconds - seconds))
+                        else:
+                            tempo_text = "LOWER"
+
+                elif tempo_state == "pause":
+                    if at_depth is False:
+                        tempo_start = time.time()
+                        tempo_text = "BACK TO DEPTH"
+                    elif seconds >= pause_seconds:
+                        play_audio(1320)
+                        tempo_state = "rising"
+                    else:
+                        tempo_text = "PAUSE: " + str(math.ceil(pause_seconds - seconds))
+
+                elif tempo_state == "rising":
+                    tempo_text = "UP!"
+                    if at_lockout is True:
+                        tempo_state = "top"
+
+            elif tempo_mode != "off" and tempo_state == "pause":
+                tempo_start = time.time()
+
             # ---- Which lift is selected ----
             cv2.putText(frame, lift_choice.upper(), (20, 40),
                         cv2.FONT_HERSHEY_SIMPLEX, 1.2, (255, 200, 0), 3)
@@ -138,7 +205,7 @@ while True:
                 cv2.putText(frame, "DEPTH", (20, 85),
                             cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2)
 
-                if was_at_depth is False:
+                if was_at_depth is False and tempo_mode == "off":
                     play_audio()
 
                 was_at_depth = True
@@ -162,15 +229,21 @@ while True:
                 cv2.putText(frame, "TRACKING LOST", (20, 125),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 165, 255), 2)
 
-            # ---- Buttons stacked on the right side ----
+            # ---- Tempo text ----
+            if tempo_text != "":
+                cv2.putText(frame, tempo_text, (20, 170),
+                            cv2.FONT_HERSHEY_SIMPLEX, 1.2, (0, 255, 255), 3)
+
+            # ---- Camera Buttons ----
             left = width - 190
             right = width - 10
 
             buttons = [
-                ("squat",       "SQUAT",       left, 10,  right, 55),
-                ("bench",       "BENCH",       left, 65,  right, 110),
-                ("recalibrate", "RECALIBRATE", left, 120, right, 165),
-                ("menu",        "MENU",        left, 175, right, 220),
+                ("squat",       "SQUAT",                    left, 10,  right, 55),
+                ("bench",       "BENCH",                    left, 65,  right, 110),
+                ("recalibrate", "RECALIBRATE",              left, 120, right, 165),
+                ("menu",        "MENU",                     left, 175, right, 220),
+                ("tempo", tempo_labels[tempo_mode], left, 230, right, 275),
             ]
 
             for name, label, x1, y1, x2, y2 in buttons:
@@ -180,7 +253,7 @@ while True:
             cv2.imshow("PowerJudge", frame)
 
     # ================= KEYS AND CLICKS =================
-    key = cv2.waitKey(1)    # mouse events are delivered during this call
+    key = cv2.waitKey(1)    # mouse clicks are checked
 
     if key == ord(" "):
         break
@@ -192,8 +265,10 @@ while True:
         action = "recalibrate"
     elif key == ord("m"):
         action = "menu"
+    elif key == ord("t"):
+        action = "tempo"
 
-    # Check the click AFTER waitKey, because that's when it arrives
+    # Check click action
     if action is None:
         action = find_clicked(click, buttons)
 
@@ -204,16 +279,26 @@ while True:
         lockout_y = None
         hold_start_y = None
         was_at_depth = False
-
+        tempo_state = "top"
     elif action == "recalibrate":
         lockout_y = None
         hold_start_y = None
         was_at_depth = False
+        tempo_state = "top"
 
     elif action == "menu":
         screen = "menu"
 
-    click = None    # the click has been used, so forget it
+    elif action == "tempo":
+        if tempo_mode == "off":
+            tempo_mode = "3-2-0"
+        elif tempo_mode == "3-2-0":
+            tempo_mode = "comp pause"
+        else:
+            tempo_mode = "off"
+        tempo_state = "top"
+
+    click = None
 
 camera.camera.release()
 cv2.destroyAllWindows()
